@@ -4,9 +4,10 @@
 #
 # dec writes the results of each input file to the temporary folder
 # out_folder/ALL/<HEUR>_DEC_<algo>/N<n>/<mod>/<file name without .txt>/
-# (one file per instance). When it finishes, they are joined (as in join_dcj.sh)
-# into out_folder/DCJ/<HEUR>_DEC_<algo>/N<n>/<mod>/<file name>.txt (the -dcj files)
-# and out_folder/DEC/... (the -best files), and the temporary folder is deleted.
+# (one file per instance). When it finishes, the -best files are joined into
+# out_folder/DEC/<HEUR>_DEC_<algo>/N<n>/<mod>/<file name>.txt and the temporary
+# folder is deleted. The -dcj files of dec (the DCJ distance of each
+# decomposition) are not kept: the distances are computed by run_dist_tese.sh.
 # Input files whose joined results already exist are skipped, so the script can
 # be stopped and started again.
 
@@ -109,14 +110,13 @@ do
                 do
                     sub=${heur^^}_DEC_${algo}/N${n}/${mod}
                     out=$out_folder/ALL/${sub}/${name}
-                    dcj=$out_folder/DCJ/${sub}/${name}.txt
                     dec=$out_folder/DEC/${sub}/${name}.txt
-                    if [ -f $dcj ] && [ -f $dec ]
+                    if [ -f $dec ]
                     then
                         continue
                     fi
                     rm -rf $out
-                    mkdir -p $out $out_folder/DCJ/${sub} $out_folder/DEC/${sub}
+                    mkdir -p $out $out_folder/DEC/${sub}
                     params=""
                     if [ $heur == "ga" ]
                     then
@@ -137,13 +137,11 @@ do
 
                     # join only complete results (written to .tmp and renamed,
                     # so an interrupted join is not taken as complete)
-                    if [ $(ls $out | grep -c -- "-best$") -ne $n_inst ] ||
-                       [ $(ls $out | grep -c -- "-dcj$") -ne $n_inst ]
+                    if [ $(ls $out | grep -c -- "-best$") -ne $n_inst ]
                     then
                         echo "incomplete results for $heur $algo $name, keeping $out"
                         continue
                     fi
-                    cat $out/*-dcj > $dcj.tmp && mv $dcj.tmp $dcj
                     cat $out/*-best > $dec.tmp && mv $dec.tmp $dec
                     rm -r $out
                 done

@@ -23,8 +23,9 @@ then
     exit 1
 fi
 
-# The variables INPUT_FOLDER, OUT_FOLDER, DEC_FOLDER, K_MAP and N_INST override the
-# defaults below. OP_VALS, I_VALS, L_VALS and F_VALS select the input files, with
+# The variables INPUT_FOLDER, OUT_FOLDER, DEC_FOLDER, K_MAP, N_INST and DEC_ALGOS
+# (decomposition algorithms whose decompositions are used, e.g. "bfs 1c2c3c")
+# override the defaults below. OP_VALS, I_VALS, L_VALS and F_VALS select the input files, with
 # the same defaults (the subset of the thesis) as in run_dec_tese.sh.
 #
 # With PART=<ALGO> (a partition algorithm of run_part_tese.sh, e.g. SOARComb),
@@ -53,7 +54,7 @@ out_folder=${OUT_FOLDER:-../TESE_OUT/ANS_TESE_DIST}
 sizes="200"
 mods="SDCJ SREV SREV_TRANS"
 heurs="ga rand"
-algos="bfs"
+algos=${DEC_ALGOS:-"bfs"} # decomposition algorithms of run_dec_tese.sh (dec option)
 dec_params="-e" # options -e, -z and -u used to run dec
 
 # distance algorithm used for each type of conservative operation
@@ -63,7 +64,7 @@ declare -A dist_algos=(
     [SREV_TRANS]=reversal_transposition_indel6
     [TRANS]=none
 )
-k_map=${K_MAP:-1000}
+k_map=${K_MAP:-500}
 k_dec=1
 n_inst=${N_INST:-100} # instances per input file
 

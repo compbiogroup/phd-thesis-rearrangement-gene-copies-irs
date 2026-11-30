@@ -24,7 +24,7 @@ Para cada arquivo de entrada e algoritmo (`-a` do MCFISP-exe, sempre com `-s`), 
   breakpoints_origem breakpoints_alvo custo blocos_origem blocos_alvo exclusivos_origem exclusivos_alvo tempo
   ```
   O custo é a soma dos breakpoints das duas partições (definição da tese). Uma instância sem partição (erro ou limite de tempo) tem a linha `NA`.
-- `RED/<ALGO>/N<n>/<mod>/<arquivo>.txt`: as instâncias reduzidas, com o mesmo formato e a mesma estrutura de pastas da base. Uma instância sem partição vira 4 linhas `NA`, para manter a ordem; `dec` e `dist` escrevem `NA` como resultado dela (`Dec: NA` nos arquivos `-best` do `dec`, `Dist: NA` nos `-dcj` do `dec` e nos `-all` do `dist`, e as linhas `NA` e `Dist: NA` nos `-best` do `dist`).
+- `RED/<ALGO>/N<n>/<mod>/<arquivo>.txt`: as instâncias reduzidas, com o mesmo formato e a mesma estrutura de pastas da base. Uma instância sem partição vira 4 linhas `NA`, para manter a ordem; `dec` e `dist` escrevem `NA` como resultado dela (`Dec: NA` nos arquivos `-best` do `dec`, `Dist: NA` nos `-dcj` do `dec` (que não são guardados) e nos `-all` do `dist`, e as linhas `NA` e `Dist: NA` nos `-best` do `dist`).
 
 Algoritmos padrão: Greedy, GreedySin, SOAR e SOARComb. O Approx levou cerca de 8 minutos por instância de N200, e o FPT é exponencial; por isso ficaram de fora. O Greedy levou cerca de 1 s de CPU por instância de N200, e o SOARComb cerca de 0,05 s.
 
@@ -54,7 +54,7 @@ Ressalva: a tese garante essa redução para relações de compatibilidade trans
 | `PART_FOLDER` | `run_dec_tese.sh`, `run_dist_tese.sh` | `TESE_OUT/ANS_TESE_PART`; com `FIX`, a pasta com `FIX/` |
 | `FIX`, `FIX_PAIRS` | `run_dec_tese.sh`, `run_dist_tese.sh` | vazios (sem adjacências fixas), ver "Leitura do `FIX` no `cyc`" |
 | `K` | `run_dec_tese.sh` | 500 (iterações do `dec`) |
-| `K_MAP` | `run_dist_tese.sh` | 1000 |
+| `K_MAP` | `run_dist_tese.sh` | 500 |
 | `N_INST` | todos | 100 (instâncias por arquivo) |
 
 Com `PART=<ALGO>` (por exemplo `SOARComb`), os dois scripts usam como entrada `PART_FOLDER/RED/<ALGO>` e gravam em `TESE_OUT/ANS_TESE_DEC_<ALGO>` e `TESE_OUT/ANS_TESE_DIST_<ALGO>`; o `run_dist_tese.sh dec` lê as decomposições de `TESE_OUT/ANS_TESE_DEC_<ALGO>`. Como os genomas reduzidos não têm repetições, o empacotamento de ciclos fica determinado: o `run_dec_tese.sh` usa só `rand` com uma iteração e o `run_dist_tese.sh map` usa um único mapeamento (`K_MAP=1`). `INPUT_FOLDER`, `OUT_FOLDER`, `DEC_FOLDER` e `K_MAP` continuam sobrepondo esses valores.
