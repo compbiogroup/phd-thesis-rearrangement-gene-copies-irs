@@ -2006,6 +2006,8 @@ void CycleGraph::dcj(Vtx_id a, Vtx_id b, int x_noir, int y_noir, bool cross) {
   // ir_abs would turn positive, changing the total weight of the cycle)
   IR x_ = ir_sub(add_sign_to_ir(vertices[a].weight, vertices[a].indel_update == 1), x);
   IR y_ = ir_sub(add_sign_to_ir(vertices[b].weight, vertices[b].indel_update == 1), y);
+  // the cut positions must be inside the black edges
+  assert(0 <= x_noir && 0 <= x_.first && 0 <= y_noir && 0 <= y_.first);
 
   if (cross) {
     vertices[a].black = b;
@@ -2032,63 +2034,71 @@ void CycleGraph::dcj(Vtx_id a, Vtx_id b, int x_noir, int y_noir, bool cross) {
   }
 }
 
+/* Split a non-trivial cycle with a DCJ that creates a trivial cycle. The DCJ
+ * cuts two black edges e1 and e3 of the same genome that are separated in the
+ * cycle by a black edge e2 of the other genome (with gray edges between them),
+ * and joins the pieces so that e2 and the new edge (the end of e1 with the start
+ * of e3) form a trivial cycle. The new edge gets x nucleotides of e1 and y of e3,
+ * with 0 <= x <= w(e1) and 0 <= y <= w(e3). The trivial cycle is balanced when
+ * x + y = w(e2), which is possible if w(e2) <= w(e1) + w(e3); the first such
+ * triple (going around the cycle) is used. Otherwise the first triple is used
+ * with x + y as close to w(e2) as possible, and the unbalanced trivial cycle is
+ * counted later. Returns false if the cycle has no such triple. */
 bool CycleGraph::split_trivial_cycle(Cycle cy) {
   if (is_trivial_cycle(cy)) {
     return false;
   }
 
-  int weight_one = 0;
-  int weight_two = 0;
-  bool ok_one = true;  // first edge found
-  bool ok_two = false; // second edge found
-  bool ok = false;     // cycle can be split
-
-  vector<Vtx_id> vs;
+  // black edges of the cycle, from bstart[k] to bend[k]
+  vector<Vtx_id> bstart, bend, vs;
   Vtx_id i = next_noindel(cy.start_vtx, vs);
   Vtx_id v = i;
-  Vtx_id a = 0;
-  Vtx_id b = 0;
   do {
+    bstart.push_back(v);
     v = vertices[v].black;
-    if (ok_two)
-      weight_two =
-          add_sign_to_ir(vertices[v].weight, vertices[v].indel_update == 1).first;
-    else if (ok_one)
-      a = v;
-    weight_one =
-        add_sign_to_ir(vertices[v].weight, vertices[v].indel_update == 1).first;
-    if (vertices[v].is_indel) {
-      v = vertices[v].red;
-      ok_one = false;
-      ok_two = false;
-    } else {
-      v = vertices[v].fix_gray;
-      if (ok_two) {
-        if (weight_one >= weight_two) {
-          ok = true;
-          b = v;
-          break;
-        } else {
-          weight_one = weight_two;
-        }
-      }
-      if (ok_one) {
-        ok_two = true;
-      }
-      ok_one = true;
-    }
+    bend.push_back(v);
+    v = vertices[v].is_indel ? vertices[v].red : vertices[v].fix_gray;
   } while (v != i);
 
-  if (ok) {
-    // c is in the other cycle after the dcj (black of a before the dcj)
-    Vtx_id c = vertices[a].black;
-    dcj(a, b, weight_two, 0, true);
-    cycles.erase(find(cycles.begin(), cycles.end(), cy));
-    cycles.push_back(Cycle(get_cycle(a), cycle_weight(a), cycle_potation(a)));
-    cycles.push_back(Cycle(get_cycle(c), cycle_weight(c), cycle_potation(c)));
+  // nucleotides of a black edge (a previous dcj never leaves it negative)
+  auto weight = [&](Vtx_id x) {
+    return add_sign_to_ir(vertices[x].weight, vertices[x].indel_update == 1)
+        .first;
+  };
+  size_t m = bend.size();
+  long first = -1; // first triple, used if no triple gives a balanced cycle
+  for (size_t j = 0; m >= 3 && j < m; ++j) {
+    size_t j2 = (j + 1) % m, j3 = (j + 2) % m;
+    // e1 is reached by a gray edge, and e1, e2 and e3 are joined by gray edges
+    if (vertices[bstart[j]].is_indel || vertices[bend[j]].is_indel ||
+        vertices[bend[j2]].is_indel) {
+      continue;
+    }
+    if (first < 0) {
+      first = j;
+    }
+    int w1 = weight(bend[j]), w2 = weight(bend[j2]), w3 = weight(bstart[j3]);
+    if (w2 <= w1 + w3) {
+      first = j;
+      break;
+    }
+  }
+  if (first < 0) {
+    return false;
   }
 
-  return ok;
+  size_t j = first, j2 = (j + 1) % m, j3 = (j + 2) % m;
+  Vtx_id a = bend[j], b = bstart[j3];
+  int w1 = weight(a), w2 = weight(bend[j2]), w3 = weight(b);
+  int x = min(w2, w1);
+  int y = min(w2 - x, w3);
+  // c is in the other cycle after the dcj (black of a before the dcj)
+  Vtx_id c = vertices[a].black;
+  dcj(a, b, x, y, true);
+  cycles.erase(find(cycles.begin(), cycles.end(), cy));
+  cycles.push_back(Cycle(get_cycle(a), cycle_weight(a), cycle_potation(a)));
+  cycles.push_back(Cycle(get_cycle(c), cycle_weight(c), cycle_potation(c)));
+  return true;
 }
 
 void CycleGraph::fix_flexible_weights() {
@@ -2143,6 +2153,19 @@ int CycleGraph::dcj_indel_ir_distance() const {
 
   set<Vtx_id> balanced;
   vector<Vtx_id> vs;
+
+  /* A cycle with only indel edges is a circular chromosome whose genes are all
+   * in excess (deleted from G or inserted in H). It costs 2: in G, a DCJ joins
+   * it to another chromosome and a deletion removes its genes (the new
+   * intergenic region may get any size up to the sum of the two around the
+   * deleted genes, so the original size is kept); in H, an insertion puts its
+   * genes in a chromosome of G and a DCJ separates them as a circular
+   * chromosome. These cycles are not changed by the splits below. */
+  for (auto cy : cg.cycles) {
+    if (cg.is_only_indel(cy)) {
+      dist += 2;
+    }
+  }
 
   do {
     ok = true;

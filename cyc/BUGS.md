@@ -384,11 +384,36 @@ Priority: items marked ⚠️ affect correctness of reported distances or crash 
   splits, so every balanced cycle stays balanced (commit a0beb27). The choice is
   greedy (from the lower bounds): exact for balanced cycles, not necessarily the
   closest sum for unbalanced ones.
-- [ ] **Dead test in `split_trivial_cycle`** — `weight_one` is overwritten with the
-  weight of the second edge before `weight_one >= weight_two`, so the test is always
-  true and the fallback `dcj(a, b, 0, 0, true)` of `dcj_indel_ir_distance` never runs.
-  The result is correct (every split conserves the weight), but the code can be
-  simplified.
+- [X] ⚠️ **Inadmissible DCJs in `split_trivial_cycle`** (reported as DCJ-03 in the
+  review of the thesis, 2026-11-30) — `weight_one` was overwritten with the weight
+  of the second edge before `weight_one >= weight_two`, so the test was always true:
+  the routine always took the first triple of edges and called
+  `dcj(a, b, w(e2), 0, true)` without checking that `w(e2)` fits in the cut edge
+  e1. In the thesis data about half of the calls of `dcj()` cut more nucleotides
+  than the edge had (e.g. G `C 1 2 3`, weights `1 1 1`, H `C 1 -2 -3`, weights
+  `3 0 0`: offsets (3, 0) on two edges of weight 1, and then a cut of an edge with
+  weight -1). Without indels the count was still right (the weights are
+  conserved), but the sequence of operations was not valid; with indels the
+  value depended on the triple. Fixed: `split_trivial_cycle` looks, around the
+  cycle, for the first triple e1, e2, e3 with `w(e2) <= w(e1) + w(e3)` and uses
+  the offsets x = min(w(e2), w(e1)), y = w(e2) - x (a balanced trivial cycle);
+  if there is none, it uses the first triple with offsets limited by the weights
+  (the unbalanced trivial cycle is counted later). `dcj()` asserts that the cuts
+  are inside the edges. With the same decompositions (`dec rand bfs -k 1`, 20
+  instances of each of the 36 SDCJ files of the subset of the thesis), the
+  distances did not change in the 360 instances with I = 0, and changed in 324 of
+  the 360 with I = 50 (sum 66468 -> 65578, -1.3%); no assertion failed.
+- [X] ⚠️ **Circular chromosomes without common genes cost nothing** (DCJ-01 in the
+  review) — `dcj_indel_ir_distance` skipped the cycles with only indel edges, i.e.
+  circular chromosomes whose genes are all in excess, so `C 1` x `C 1 ; C 2`
+  (`-z -d`) gave distance 0. Fixed: each such cycle costs 2 (in G, a DCJ joins the
+  chromosome to another one and a deletion removes its genes, keeping the size of
+  the intergenic region; in H, an insertion and a DCJ that separates the genes).
+  `C 1 ; C 2` cases give 2, and `C 1 2 ; C 3 4` x `C 1 2 ; C 5 6` gives 4. They
+  occur in 515 instances of the whole SDCJ data set and in 2 of the subset of the
+  thesis (`N200_SDCJ100_I50_L10_F*` and `N200_SDCJ100_I50_L200_F*`). A circular
+  chromosome and its inversion still have distance 0 (the graph only sees
+  adjacencies).
 - [X] **No DCJ distance in `dist`** — `run_dist_tese.sh` used `decomposition` for SDCJ,
   whose `estimate_distance` returns the gain, not a distance, and `-D` accepted only
   single-chromosome genomes. `dist dcj` (2026-11-21) computes `dcj_indel_ir_distance`
