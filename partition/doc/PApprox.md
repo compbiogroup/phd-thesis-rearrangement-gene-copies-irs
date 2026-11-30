@@ -50,7 +50,7 @@ repeat
 until the partition is common   (error if an iteration adds no breakpoint)
 ```
 
-`runApprox` returns the partitions, q (the number of components whose sets B_C were activated) and the number of blocks D broken by the second stage. `approxLowerBound` returns q, and `approxPartitionPhase2` returns the partition with the number of blocks D broken (used by `MCFISP-exe` for the file `OFILE_phase2`). These components do not share adjacencies, so a common partition has a distinct breakpoint in each of them, and the cost is at most 2tk·q (Theorem `teo:aprox_part`, for symmetric and transitive relations).
+`runApprox` returns the partitions, q (the number of components whose sets B_C were activated) and z, the number of breakpoints added by the second stage. `approxLowerBound` returns q, and `approxPartitionPhase2` returns the partition with z (used by `MCFISP-exe` for the file `OFILE_phase2`). These components do not share adjacencies, so a common partition has a distinct breakpoint in each of them, and the cost is at most 2tk·q (Theorem `teo:aprox_part`, for symmetric and transitive relations).
 
 ### `mkClasses`
 
@@ -69,13 +69,12 @@ until the partition is common   (error if an iteration adds no breakpoint)
 - Otherwise, C is a component of Tmin(G, H) (Lemma `tmin_ativa`). The classes of B_C are activated, q increases, and the breakpoint goes in an adjacency of B_C of a vertex of C.
 - If neither applies (it should not happen while every breakpoint is in an active class), the first adjacency of the first vertex is cut and its class is activated, so that the algorithm still terminates.
 
-### `compatibilityCompletion`
+### `compatibilityCompletion` (second stage)
 
-Once every component is perfect, there may still be blocks without a partner, because the matchings of different components can conflict. Each call breaks at most one block and returns, so that the main loop makes Tmin empty again before the next one:
+Once every component is perfect, there may still be blocks without a partner, because the matchings of different components can conflict (only with relations that are not symmetric and transitive). This is the second stage of Algorithm 1 of the thesis. Each call adds at most one breakpoint and returns, so that the main loop makes Tmin empty again before the next one:
 
-1. The unmatched blocks are the blocks without a pair in a maximum matching (`getBlocksFit`). B is the largest of them, in G or in H.
-2. `findBreakpoint` looks for the first block `b2` of the other genome that contains a substring compatible with B (`isCompatibleWithSubGenome`); the blocks of the alternating path of `findUncommon` are used only if there is none. It also takes a block `b1` that matches `b2` as a whole.
-   - For two whole circular blocks, `alignment` finds the rotation and the direction.
-3. `blockCuts` breaks `b2` around the substring and breaks `b1` at the corresponding offsets. In reverse, offset `o` maps to `len − o − k`. The classes of the cuts are activated, so that every breakpoint stays in an active class. This stage only adds breakpoints with relations that are not symmetric and transitive, where the thesis does not guarantee a factor.
+1. The unmatched blocks are the blocks without a pair in a maximum matching between compatible blocks (`getBlocksFit`). If there are none, the partition is common.
+2. B is the largest unmatched block that has an adjacency (at least two genes, or a whole circular block), in G or in H (G on ties). Such a block always exists: the unmatched blocks of the two genomes are balanced, and linear blocks with one gene would be matched by label.
+3. The breakpoint goes in an adjacency of B (`cutOffset`, `cutPosition`): in a whole circular block, the closing adjacency; in a linear block, the first adjacency that leaves a piece compatible with an unmatched block of the other genome, or the middle one if there is none. The class of the new breakpoint is activated, so that every breakpoint stays in an active class.
 
-When no block can be broken, the partitions are returned unchanged. If an iteration adds no breakpoint and the partition is still not common, the loop stops with `logicError` (`noProgress`) instead of repeating forever. Through `MCFISP-exe`, `Approx` only receives balanced genomes (see [Balancer](Balancer.md)).
+When no block can be broken (it should not happen), the partitions are returned unchanged. If an iteration adds no breakpoint and the partition is still not common, the loop stops with `logicError` (`noProgress`) instead of repeating forever. Through `MCFISP-exe`, `Approx` only receives balanced genomes (see [Balancer](Balancer.md)).

@@ -22,7 +22,7 @@
 ### Código e tese
 
 - O texto é o capítulo `tese/tese_tex/partition.tex` do repositório do doutorado. O módulo `partition/src/PApprox.hs` segue o Algoritmo 1 atual: conjuntos B_C por caso do Lema `tmin_comp`, classes ativas e o Lema `tmin_ativa`.
-- O fator 2tk do Teorema `teo:aprox_part` só vale para relações simétricas e transitivas (trivial e igualdade). A segunda etapa, que corta um bloco D, só roda com relações não transitivas (intervalo, F > 0), e a tese não garante fator nesse caso. O número de usos dessa etapa vai para `<saída>_phase2`.
+- O fator 2tk do Teorema `teo:aprox_part` só vale para relações simétricas e transitivas (trivial e igualdade). A segunda etapa (emparelhamento máximo entre blocos e um corte num bloco sem par, versão da tese depois do APX-01) só adiciona breakpoints com relações não transitivas (intervalo, F > 0); o número de cortes (z) vai para `<saída>_phase2`.
 - O `ApproxLB` devolve q, o número de ativações de B_C, que é a cota inferior da prova. Para genomas desbalanceados, o `Balancer` faz com que ele não seja um limitante de verdade.
 - O C escolhido em cada passo é a componente imperfeita com **menos adjacências**, não com menos genes. Um circular inteiro de n genes contém subcromossomos de n genes e não está em T^min; escolher por genes quebrava o Lema `tmin_ativa`.
 - O `partition/CompatibilityWithText.md` compara o código com a tese. A seção "Em aberto", no começo, lista o que falta no texto (Lema `tmin_comp`, circulares inteiros no grafo, índices das relações, SOAR) e no código. `partition/BUGS.md` registra os bugs corrigidos. Atualize os dois, e `partition/doc/*.md`, quando mudar o comportamento.

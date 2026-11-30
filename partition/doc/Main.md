@@ -49,6 +49,6 @@ For each instance:
 3. `# Exact solution` or `# Partial solution`. Partial only happens with FPT when the time limit is reached.
 4. `# Time: <seconds>`.
 
-With `-a Approx`, the file `OFILE_phase2` is also written, with one line per instance (in the order of the input): the number of times the second stage of the approximation broke a block D, or `NA` if the instance failed. The name does not match `OFILE_[0-9]*`, so scripts that count the outputs of the instances are not affected.
+With `-a Approx`, the file `OFILE_phase2` is also written, with one line per instance (in the order of the input): the number of breakpoints added by the second stage of the approximation (z), or `NA` if the instance failed. The name does not match `OFILE_[0-9]*`, so scripts that count the outputs of the instances are not affected.
 
 If FPT finds no partition, the four partition lines are replaced by a comment.

@@ -33,9 +33,9 @@ import Data.Map qualified as Map
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Genomes (CIdx, ChromList, Chromosome (isCircular), FlipMatcher (FlipMatcher), GenIdx (idxToInt, mkIdx), Gene, Genome (GIdx, allGIdx, getGene, size, subGenome), Matcher (isDirectMatch, isMatch, isReverseMatch), MultiChromosome (getChromosome), isCompatibleWithSubGenome)
+import Genomes (CIdx, ChromList, Chromosome (isCircular), GenIdx (idxToInt, mkIdx), Gene, Genome (GIdx, allGIdx, getGene, size, subGenome), Matcher (isMatch), MultiChromosome (getChromosome))
 import LocalBase
-import Partition (BlockDelim (..), CommonPartition, Partition, blockDelims, blocks, breakpoints, delimToBlock, findUncommon, getBlocksFit, mkCommonPartition, mkPartitionFromBreakpoints, trivialPartition, underlineGenome)
+import Partition (BlockDelim (..), CommonPartition, Partition, blockDelims, blocks, breakpoints, getBlocksFit, mkCommonPartition, mkPartitionFromBreakpoints, trivialPartition, underlineGenome)
 
 type ApproxCtx c1 c2 = (Chromosome c1, Chromosome c2, GIdx c1 ~ GIdx c2, Ord (GIdx c1), GenIdx (GIdx c1))
 
@@ -166,8 +166,8 @@ countPerfect = sum . map (fromEnum . cPerfect) . IntMap.elems
 approxPartition :: (Orientable c1, Orientable c2, ApproxCtx c1 c2, Matcher m c1 c2) => m c1 c2 -> ChromList c1 -> ChromList c2 -> CommonPartition c1 c2
 approxPartition matcher g h = fst (approxPartitionPhase2 matcher g h)
 
--- | The partition of the algorithm and the number of times its second stage broke a
--- block D (it is only used with relations that are not symmetric and transitive)
+-- | The partition of the algorithm and the number of times its second stage added a
+-- breakpoint (z; it is only used with relations that are not symmetric and transitive)
 approxPartitionPhase2 :: (Orientable c1, Orientable c2, ApproxCtx c1 c2, Matcher m c1 c2) => m c1 c2 -> ChromList c1 -> ChromList c2 -> (CommonPartition c1 c2, Int)
 approxPartitionPhase2 matcher g h = let (pg, ph, _, p2) = runApprox matcher g h in (mkCommonPartition matcher pg ph, p2)
 
@@ -178,7 +178,7 @@ approxLowerBound :: (Orientable c1, Orientable c2, ApproxCtx c1 c2, Matcher m c1
 approxLowerBound matcher g h = let (_, _, q, _) = runApprox matcher g h in q
 
 -- | Runs the algorithm, returning the partitions, the number of components whose sets B_C
--- were activated, and the number of blocks D broken by the second stage
+-- were activated, and the number of breakpoints added by the second stage
 runApprox :: (Orientable c1, Orientable c2, ApproxCtx c1 c2, Matcher m c1 c2) => m c1 c2 -> ChromList c1 -> ChromList c2 -> (Partition c1, Partition c2, Int, Int)
 runApprox matcher g h = (pg'', ph'', q'', p2'')
   where
@@ -209,7 +209,7 @@ runApprox matcher g h = (pg'', ph'', q'', p2'')
         (active', q', (_, BG pg' ph' _)) = until done1 (addBreaks classes) (active, q, getConnectedComponents (mkGraph pg ph))
         done1 (_, _, (comps', _)) = countPerfect comps' == IntMap.size comps'
         (pg2, ph2, active'', isCommon) = compatibilityCompletion matcher pg' ph' classes active'
-        -- the second stage breaks at most one block D
+        -- the second stage adds at most one breakpoint
         broke = Set.size (breakpoints pg2) + Set.size (breakpoints ph2) > Set.size (breakpoints pg') + Set.size (breakpoints ph')
         p2' = if broke then p2 + 1 else p2
     done2 (_, _, _, _, _, isCommon) = isCommon
@@ -519,100 +519,64 @@ mkClasses comps (BG pg ph corres) = Classes classOf tminComp (IntMap.fromSet bOf
           Just b | b `Set.member` cands -> b
           _ -> Set.findMin cands
 
--- | Given two partitions @pg@ and @ph@, with all components admitting a perfect matching,
--- if there are blocks without correspondents, take the largest of them (B, of either
--- partition) and break a block D of the other partition around a substring compatible
--- with B. Only one block is broken, so that the caller rebuilds the compatibility graph
--- and makes Tmin empty again before the next one (as in the algorithm of the text).
--- The classes of the new breakpoints are activated, so that every breakpoint is in an
--- active class (this stage does not add breakpoints with symmetric and transitive
--- relations, and the text does not guarantee an approximation factor otherwise).
+-- | Second stage. Given two partitions @pg@ and @ph@ for which Tmin is empty, if a
+-- maximum matching between their compatible blocks is not perfect, add one breakpoint
+-- in an adjacency of a block B without pair that has an adjacency (a block with at
+-- least two genes or a whole circular block; such a block always exists, as the
+-- genomes are balanced). B is the largest such block (of either partition, G on
+-- ties). In a linear block, the adjacency is the first one that leaves a piece
+-- compatible with a block without pair of the other partition, or the middle one if
+-- there is none; in a whole circular block it is the closing adjacency. The class of
+-- the new breakpoint is activated, so that every breakpoint is in an active class.
+-- This stage does not add breakpoints with symmetric and transitive relations.
 -- The boolean in the result is True if the partitions are already common.
 compatibilityCompletion :: (ApproxCtx c1 c2, Matcher m c1 c2) => m c1 c2 -> Partition c1 -> Partition c2 -> Classes (GIdx c1) -> IntSet -> (Partition c1, Partition c2, IntSet, Bool)
 compatibilityCompletion matcher pg ph classes active
   | null unmatchedG && null unmatchedH = (pg, ph, active, True)
-  | otherwise = case attempt of
-      Just (pg', ph', cuts) -> (pg', ph', foldr IntSet.insert active [k | pos <- cuts, Just k <- [Map.lookup pos (clsOf classes)]], False)
-      Nothing -> (pg, ph, active, False)
+  | not (null breakG) && (null breakH || size (snd bG) >= size (snd bH)) =
+      let pos = cutPosition qg (cutOffset (\p -> any (isMatch matcher p . snd) unmatchedH) bG)
+       in (addBreakpoint pg pos, ph, activate True pos, False)
+  | not (null breakH) =
+      let pos = cutPosition qh (cutOffset (\p -> any (\(_, b) -> isMatch matcher b p) unmatchedG) bH)
+       in (pg, addBreakpoint ph pos, activate False pos, False)
+  | otherwise = (pg, ph, active, False)
   where
+    qg = underlineGenome pg
+    qh = underlineGenome ph
     -- blocks without a pair in a maximum matching (as the genomes are balanced, the
-    -- partitions are common if and only if there are none)
+    -- partitions are common if and only if there are none), with their delimiters
     fit = getBlocksFit matcher pg ph
-    bsG = blocks pg
-    bsH = blocks ph
-    unmatchedG = [b | (k, b) <- zip [0 ..] bsG, k `Map.notMember` fit]
-    unmatchedH = [b | (k, b) <- zip [0 :: Int ..] bsH, k `notElem` Map.elems fit]
-    largest :: (Genome c) => [c] -> c
-    largest = foldr1 (\x y -> if size x >= size y then x else y)
-    -- B is the largest block without correspondent; the blocks of an alternating path
-    -- that could not be matched (findUncommon) are tried next if B does not lead to a D
-    attempt
-      | not (null unmatchedG) && (null unmatchedH || size (largest unmatchedG) >= size (largest unmatchedH)) =
-          findBreakpoint matcher False (largest unmatchedG : fromMaybe [] (findUncommon matcher pg ph)) pg ph
-      | otherwise =
-          (\(a, b, c) -> (b, a, c))
-            <$> findBreakpoint (FlipMatcher matcher) True (largest unmatchedH : fromMaybe [] (findUncommon (FlipMatcher matcher) ph pg)) ph pg
+    unmatchedG = [db | (k, db) <- zip [0 ..] (zip (blockDelims pg) (blocks pg)), k `Map.notMember` fit]
+    unmatchedH = [db | (k, db) <- zip [0 :: Int ..] (zip (blockDelims ph) (blocks ph)), k `notElem` Map.elems fit]
+    breakG = filter hasAdjacency unmatchedG
+    breakH = filter hasAdjacency unmatchedH
+    bG = largestBlock breakG
+    bH = largestBlock breakH
+    activate inG (c, i) = maybe active (`IntSet.insert` active) (Map.lookup (inG, c, i) (clsOf classes))
+    addBreakpoint p pos = mkPartitionFromBreakpoints (underlineGenome p) (Set.insert pos (breakpoints p))
 
--- | Find a block b2 of p2 that contains a substring compatible with a block of uncommon, break b2
--- around that substring, and break a block b1 of p1 that matches b2 at the correspondent positions.
--- Returns the new partitions and the positions of the new breakpoints (inG2 tells whether
--- p2 is a partition of G).
-findBreakpoint :: (ApproxCtx c1 c2, Matcher m c1 c2) => m c1 c2 -> Bool -> [c1] -> Partition c1 -> Partition c2 -> Maybe (Partition c1, Partition c2, [AdjPos (GIdx c1)])
-findBreakpoint matcher inG2 uncommon p1 p2 =
-  -- B is the first block of uncommon; the others are only used if B gives no D
-  breakAt <$> listToMaybe (candidatesFor (take 1 uncommon) ++ candidatesFor (drop 1 uncommon))
+-- | Whether a block has an adjacency (at least two genes, or a whole circular block)
+hasAdjacency :: (Genome c) => (BlockDelim c, c) -> Bool
+hasAdjacency (d, b) = size b >= 2 || b_whole d
+
+-- | The largest block of a non-empty list (the first one on ties)
+largestBlock :: (Genome c) => [(BlockDelim c, c)] -> (BlockDelim c, c)
+largestBlock = foldr1 (\x y -> if size (snd x) >= size (snd y) then x else y)
+
+-- | Offset (from the first gene of the block) of the adjacency to cut in a block: the
+-- closing adjacency of a whole circular block; in a linear block, the first adjacency
+-- that leaves a piece accepted by @fits@, or the middle one.
+cutOffset :: (Genome c, GenIdx (GIdx c)) => (c -> Bool) -> (BlockDelim c, c) -> (BlockDelim c, Int)
+cutOffset fits (d, b)
+  | b_whole d = (d, n - 1)
+  | otherwise = (d, fromMaybe ((n - 2) `div` 2) (listToMaybe [o | o <- [0 .. n - 2], fits (piece 1 (o + 1)) || fits (piece (o + 2) n)]))
   where
-    candidatesFor us =
-      [ (d2, b2, idxToInt i - 1, size u)
-        | (d2, b2) <- blocks2,
-          u <- us,
-          size u < size b2 || b_whole d2 && size u == size b2,
-          Just i <- [isCompatibleWithSubGenome matcher u b2]
-      ]
-    -- b2 is broken into the offsets [o, o + k - 1] (of b2) and the rest
-    breakAt (d2, b2, o, k) =
-      let len = size b2
-          (d1, t, dir) =
-            fromMaybe (error logicError) . listToMaybe $
-              [ (d1', t', dir')
-                | (d1', b1) <- blocks1,
-                  size b1 == len,
-                  isMatch matcher b1 b2,
-                  Just (t', dir') <- [alignment d1' b1 d2 b2]
-              ]
-          -- offset in b1 (from t) correspondent to offset o of b2
-          a = if dir then o else len - o - k
-          cuts1 = blockCuts q1 (b_chr d1) t (b_whole d1) len a k
-          cuts2 = blockCuts q2 (b_chr d2) (b_beg d2) (b_whole d2) len o k
-       in ( mkPartitionFromBreakpoints q1 (Set.union (breakpoints p1) (Set.fromList cuts1)),
-            mkPartitionFromBreakpoints q2 (Set.union (breakpoints p2) (Set.fromList cuts2)),
-            [(not inG2, c, i) | (c, i) <- cuts1] ++ [(inG2, c, i) | (c, i) <- cuts2]
-          )
-    q1 = underlineGenome p1
-    q2 = underlineGenome p2
-    blocks1 = [(d, delimToBlock q1 d) | d <- blockDelims p1]
-    blocks2 = [(d, delimToBlock q2 d) | d <- blockDelims p2]
+    n = size b
+    piece i j = subGenome (mkIdx i) (mkIdx j) b
 
-    -- Start of b1 (index in its chromosome) and direction such that b1 read from that start
-    -- in that direction matches b2 read from its first gene
-    alignment d1 b1 d2 b2
-      | not (b_whole d1) && not (b_whole d2) = Just (b_beg d1, isDirectMatch matcher b1 b2)
-      | b_whole d1 && b_whole d2 = listToMaybe [(t, dir) | t <- allGIdx b1, dir <- [True, False], testRotation t dir]
-      | otherwise = Nothing
-      where
-        n = size b2
-        testRotation t dir =
-          let t_last = mkIdx $ shiftPos (n, True) (idxToInt t) (n - 1)
-              test = if dir then isDirectMatch else isReverseMatch
-           in test matcher (subGenome t t_last b1) (subGenome (mkIdx 1) (mkIdx n) b2)
-                && test matcher (subGenome t_last t b1) (subGenome (mkIdx n) (mkIdx 1) b2)
-
--- | Breakpoints that separate the offsets [a, a + k - 1] of a block starting at index s
--- (of chromosome c) with the given length from the rest of the block
-blockCuts :: (Chromosome c, GenIdx (GIdx c)) => ChromList c -> CIdx -> GIdx c -> Bool -> Int -> Int -> Int -> [(CIdx, GIdx c)]
-blockCuts q c s whole len a k = before ++ after
+-- | Breakpoint (chromosome and index of the gene before the adjacency) after the given
+-- offset of a block
+cutPosition :: (Chromosome c, GenIdx (GIdx c)) => ChromList c -> (BlockDelim c, Int) -> (CIdx, GIdx c)
+cutPosition q (d, o) = (b_chr d, mkIdx $ shiftPos (size chr, isCircular chr) (idxToInt (b_beg d)) o)
   where
-    chr = getChromosome c q
-    pos o = mkIdx $ shiftPos (size chr, isCircular chr) (idxToInt s) o
-    before = [(c, pos (a - 1)) | a > 0 || whole]
-    after = [(c, pos (a + k - 1)) | if whole then k < len else a + k < len]
+    chr = getChromosome (b_chr d) q
