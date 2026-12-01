@@ -35,6 +35,7 @@ Conferido contra a versão atual de `foundation.tex` e `partition.tex`. As linha
    - um caminho é raro ou abundante conforme o rótulo no genoma das extremidades (U), e o código procura também os vértices isolados de H (com genomas balanceados, todo caminho ímpar é raro e basta procurar a partir de G);
    - na Regra 2, para cada u ∈ U, o ramo de remoção vem antes dos ramos de casamento;
    - a busca começa com a melhor partição do Guloso e do SOARComb como a melhor encontrada, e o custo dela já entra na poda. Sem isso, nas instâncias de 200 genes a busca muitas vezes não chegava a nenhuma folha em 10 minutos (e não devolvia partição) e as partições parciais eram piores que as do Guloso. O `MCFISP-exe` ganhou a opção `-t` (tempo limite do FPT, em segundos);
+   - na folha, cada ciclo de arestas verdes tem duas correspondências possíveis. O código não depende mais de uma regra de desempate (FPT-02 da segunda revisão): o `bestFinalization` testa as combinações e fica com a de menor custo que forme uma partição comum, e mantém a regra antiga nos empates. Isso basta para a exatidão, pois uma das escolhas corresponde à partição ótima testemunhada, e dispensa provar que a regra "à esquerda" escolhe a certa (inclusive na origem dos circulares);
    - a subseção da implementação (`:560`, com o `\todo`) pode citar esses pontos. Ela continua certa sobre a busca em profundidade com a melhor partição e o tempo limite.
 
 ### Código

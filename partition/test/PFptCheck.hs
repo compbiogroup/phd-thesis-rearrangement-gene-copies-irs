@@ -6,13 +6,14 @@
 module PFptCheck (tests) where
 
 import Balancer (balancedPartition)
-import Control.Monad (unless)
+import Control.Monad (replicateM, unless)
 import Data.List (sortOn)
 import Data.Set qualified as Set
 import Genomes
 import GenomesCheck (genMultiPair, genMultiPairWith)
 import Hedgehog
 import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import PApprox (approxPartition)
 import PFpt
 import PGreedy (greedyPartition)
@@ -114,6 +115,51 @@ bruteForceCost matcher g h = case costs of
     breakable q = [(chri, i) | (chri, chr) <- zip [1 ..] (getChromosomes q), (i, _) <- adjacencies chr]
     subsets [] = [[]]
     subsets (x : xs) = let r = subsets xs in r ++ map (x :) r
+
+-- | Pair of genomes whose sample graphs have many cycles of green edges (where the
+-- correspondence of the final graph has two choices): G has 3 anchors (unique
+-- labels), each one after a run of up to 2 copies of the label 1 (sometimes
+-- palindromic, as 1 -1), and H has the same segments in a random order, some of them
+-- reversed. Each genome is a linear or a circular chromosome, and the intergenic
+-- regions are 0 or 1 (equality relation). Some of these instances have a leaf with
+-- a cycle that is not pruned (bigger instances have more, but the brute force
+-- becomes too slow).
+genCyclePair :: Sign -> Gen (ChromList GenesIRsR, ChromList GenesIRsF)
+genCyclePair sign = do
+  let k = 3 :: Int
+  pal <- if sign == Signed then Gen.bool else return False
+  runs <- replicateM k $ if pal then Gen.element [[1, -1], [1], [-1]] else (`replicate` 1) <$> Gen.int (Range.linear 1 2)
+  let segs = [r ++ [10 + i] | (i, r) <- zip [0 ..] runs]
+  hsegs <- mapM (\sg -> if sign == Signed then Gen.frequency [(3, return sg), (2, return (map negate (reverse sg)))] else return sg) segs >>= Gen.shuffle
+  g <- chromosome (concat segs)
+  h <- chromosome (concat hsegs)
+  return (ChromList [0] [g], flexibilizeMC 0 (ChromList [0] [h]))
+  where
+    chromosome genes = do
+      chtype <- Gen.element [Linear, Circular]
+      rot <- Gen.int (Range.linear 0 (length genes - 1))
+      let genes' = if chtype == Circular then drop rot genes ++ take rot genes else genes
+      irs <- replicateM (if chtype == Linear then length genes' + 1 else length genes') (Gen.int (Range.linear 0 1))
+      return $ mkRGenome chtype (Just (0, 0)) sign genes' irs
+
+-- | On the pairs of genCyclePair, the FPT is exact (as in fptIsExact): its cost is
+-- the minimum cost of a common partition. This exercises the choice between the two
+-- correspondences of each cycle of the final sample graph (bestFinalization), which
+-- the other generators almost never produce.
+fptCyclesIsExact :: (Matcher m GenesIRsR GenesIRsF) => m GenesIRsR GenesIRsF -> Sign -> Property
+fptCyclesIsExact matcher sign =
+  withTests 200 . property $ do
+    (g, h) <- forAll $ genCyclePair sign
+    (maybe_part, full) <- evalIO $ fptPartition 20000000 matcher g h
+    unless full discard
+    part <- maybe failure eval maybe_part
+    costUnbalanced matcher part === bruteForceCost matcher g h
+
+prop_fptCyclesIsExact :: Property
+prop_fptCyclesIsExact = fptCyclesIsExact RFRM Signed
+
+prop_fptDirectCyclesIsExact :: Property
+prop_fptDirectCyclesIsExact = fptCyclesIsExact RFDM Unsigned
 
 prop_fptIsExact :: Property
 prop_fptIsExact = fptIsExact RFRM Signed

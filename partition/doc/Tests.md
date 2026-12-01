@@ -58,6 +58,7 @@ The tests are Hedgehog property tests. `test/Spec.hs` runs `GenomesCheck.tests`,
 - `prop_fptIsValidAndNotWorseThanOthers` (reverse, signed) and `prop_fptDirectIsValidAndNotWorseThanOthers` (direct, unsigned): on balanced genomes (`genMultiPair`), the FPT finishes, gives a balanced common partition of the input genomes, and its cost is never larger than the costs of Greedy, SOARComb and Approx.
 - `prop_fptUnbalIsValidAndNotWorseThanOthers` and `prop_fptUnbalDirectIsValidAndNotWorseThanOthers`: the same on unbalanced genomes with labels in both genomes with distinct occurrences (`genMultiPairWith True True 50`), which use branching rule 2. The partition may be unbalanced.
 - `prop_fptIsExact` and `prop_fptDirectIsExact`: with the equality relation (`max_flex` 0), on small balanced and unbalanced genomes, the cost of the FPT is the minimum cost of a common partition, found by enumerating all pairs of breakpoint sets (`bruteForceCost`).
+- `prop_fptCyclesIsExact` and `prop_fptDirectCyclesIsExact`: the same comparison with the brute force on the pairs of `genCyclePair` (3 anchors, runs of the label 1, segments shuffled and reversed in H, linear or circular), whose final sample graphs have cycles of green edges (the choice made by `bestFinalization`), which the other generators almost never produce.
 - In these properties, an instance in which the FPT reaches its time limit (20 s) is discarded: a few small instances, for example with many caps, take longer.
 
 ## Suggested additions

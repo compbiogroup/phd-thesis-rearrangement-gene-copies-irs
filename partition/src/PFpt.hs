@@ -31,7 +31,7 @@ import Control.Concurrent (newMVar, readMVar, swapMVar)
 import Control.Concurrent.Async (race)
 import Control.Concurrent.MVar (MVar)
 import Control.Exception (assert, evaluate)
-import Control.Monad (void, when)
+import Control.Monad (void)
 import Data.Either (isRight)
 import Data.Foldable (toList)
 import Data.Map qualified as Map
@@ -46,7 +46,7 @@ import Genomes (CIdx, Gene, ChromList, Chromosome (isCircular, nextIdx, prevIdx)
 import LocalBase
 import PGreedy (greedyPartition)
 import PSOAR (soarPartition)
-import Partition (CommonPartition, costUnbalanced, mkCommonPartition2)
+import Partition (CommonPartition, checkCommonBal, checkCommonUnbal, costUnbalanced, mkCommonPartition2, mkPartitionFromBreakpoints, numBreakpoints)
 
 type FptCtx c1 c2 = (Chromosome c1, Chromosome c2, GIdx c1 ~ GIdx c2, Ord (GIdx c1), GenIdx (GIdx c1))
 
@@ -108,11 +108,7 @@ fptPartition time_limit matcher g h = do
     . Just
     . maybe
       (snd initial) -- no sample graph is better than the heuristics
-      ( sampleGraphToPartition
-          . (\sg' -> assert (checkDegrees 1 1 sg') sg')
-          . finalizeCorrespondence
-          . (\sg' -> assert (checkDegrees 1 2 sg') sg')
-      )
+      (sampleGraphToPartition . (\sg' -> assert (checkDegrees 1 1 sg') sg'))
     $ maybe_sg
   where
     -- best partition of the heuristics (the first one on ties), with its cost
@@ -144,8 +140,9 @@ fptPartition time_limit matcher g h = do
     posMapG = positionMap g
     posMapH = positionMap h
 
--- The MVar keeps the cost of the best partition found so far and its sample graph
--- (Nothing while the best one is the initial partition of the heuristics).
+-- The MVar keeps the cost of the best partition found so far and its final sample
+-- graph, with one edge per vertex (Nothing while the best one is the initial
+-- partition of the heuristics).
 runFpt :: (FptCtx c1 c2, Matcher m c1 c2) => MVar (Int, Maybe (SampleGraph m c1 c2 (GIdx (ChromList c1)))) -> SampleGraph m c1 c2 (GIdx (ChromList c1)) -> IO ()
 runFpt best_sg sg0 = branch sg0
   where
@@ -190,9 +187,10 @@ runFpt best_sg sg0 = branch sg0
     numChrs sg = numChromosomes (sg_g sg) + numChromosomes (sg_h sg)
     selectSG sg = do
       (best_cost, _) <- readMVar best_sg
-      let c = cost sg
-      -- strict, so the previous best is not kept inside a thunk
-      when (c < best_cost) $ void (swapMVar best_sg $! (c, Just sg))
+      case bestFinalization (assert (checkDegrees 1 2 sg) sg) of
+        -- strict, so the previous best is not kept inside a thunk
+        Just (c, sg') | c < best_cost -> void (swapMVar best_sg $! (c, Just sg'))
+        _ -> return ()
 
 -- | Vertices of an odd path in the genome with more vertices in it (the genome of
 -- its ends).
@@ -260,13 +258,53 @@ exclusiveRuns sg@SG {..} = runsOf True sg_g + runsOf False sg_h
           joined = isCircular chr && length grps > 1 && localHead grps && last grps
        in if joined then rs - 1 else rs
 
--- TODO: Change the implementation so that the partition do not need to be fully calculated
--- The cost of the partition correspondent to the sample graph
-cost :: (FptCtx c1 c2, Matcher m c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> Int
-cost sg = costUnbalanced (sg_matcher sg) . sampleGraphToPartition . finalizeCorrespondence $ sg
+-- | The final sample graph (one edge per vertex) with the smallest cost among the
+-- correspondences of a sample graph without odd paths, and that cost. The even
+-- paths have a single correspondence, but a cycle of green edges has two (its two
+-- perfect matchings), which may give partitions with different costs, or not even a
+-- common partition. All the combinations of the cycles are tried (cycle by cycle if
+-- there are more than maxCycles), and the one of finalizeCorrespondence is kept on
+-- ties. Nothing if no correspondence gives a common partition.
+bestFinalization :: (FptCtx c1 c2, Matcher m c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> Maybe (Int, SampleGraph m c1 c2 (GIdx (ChromList c1)))
+bestFinalization sg = case [(c, f) | f <- candidates, Just c <- [partitionCost f]] of
+  [] -> Nothing
+  l -> Just (minimumBy (comparing fst) l)
+  where
+    (sg1, cycs) = finalizePaths sg
+    maxCycles = 10
+    -- the edges deleted by each choice of a cycle (the two perfect matchings)
+    choices c = [[e | (i, e) <- zip [0 :: Int ..] c, odd i], [e | (i, e) <- zip [0 :: Int ..] c, even i]]
+    candidates
+      | null cycs = [sg1]
+      | length cycs <= maxCycles = finalizeCorrespondence sg : map withChoices (mapM (const [0, 1]) cycs)
+      | otherwise = [finalizeCorrespondence sg, withChoices (foldl improve (map (const 0) cycs) [0 .. length cycs - 1])]
+    withChoices ks = deleteEdges sg1 (concat [choices c !! k | (c, k) <- zip cycs ks])
+    -- the choice of cycle i that gives the smallest cost, with the others fixed
+    improve ks i =
+      let options = [take i ks ++ [k] ++ drop (i + 1) ks | k <- [0, 1]]
+          scored = [(c, ks') | ks' <- options, Just c <- [partitionCost (withChoices ks')]]
+       in if null scored then ks else snd (minimumBy (comparing fst) scored)
+
+-- | Cost (breakpoints of both partitions) of the partitions of a final sample graph,
+-- if they form a common partition.
+partitionCost :: (FptCtx c1 c2, Matcher m c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> Maybe Int
+partitionCost sg@SG {..}
+  | checkCommonBal sg_matcher pg ph || checkCommonUnbal sg_matcher pg ph = Just (numBreakpoints pg + numBreakpoints ph)
+  | otherwise = Nothing
+  where
+    (bg, bh) = partitionBreaks sg
+    pg = mkPartitionFromBreakpoints sg_g bg
+    ph = mkPartitionFromBreakpoints sg_h bh
 
 sampleGraphToPartition :: (FptCtx c1 c2, Matcher m c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> CommonPartition c1 c2
-sampleGraphToPartition (SG {..}) = mkCommonPartition2 sg_matcher sg_g bg sg_h bh
+sampleGraphToPartition sg = mkCommonPartition2 (sg_matcher sg) (sg_g sg) bg (sg_h sg) bh
+  where
+    (bg, bh) = partitionBreaks sg
+
+-- | Breakpoints of the standard partitions of a final sample graph (one edge per
+-- vertex).
+partitionBreaks :: (FptCtx c1 c2, Matcher m c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> (Set.Set (GIdx (ChromList c1)), Set.Set (GIdx (ChromList c2)))
+partitionBreaks (SG {..}) = (bg, bh)
   where
     bg = breaksOf True sg_g
     bh = breaksOf False sg_h
@@ -633,12 +671,47 @@ cleanEdges v sg@(SG {..}) = sg {edges = edges'}
                 e_list' = filter (\e -> eParent e /= bw') e_list
                 aux_edges' = MMap.fromMap . Map.insert u e_list' . MMap.toMap $ aux_edges
 
+-- | The sample graph after the correspondence of the even paths is fixed (as in
+-- finalizeCorrespondence), and its cycles of green edges, each one as the list of its
+-- edges in order (with the vertex where each edge is seen from).
+finalizePaths :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> (SampleGraph m c1 c2 (GIdx (ChromList c1)), [[(Vertex (GIdx (ChromList c1)), Edge (GIdx (ChromList c1)))]])
+finalizePaths sg = (sg1, cyclesFrom Set.empty starts)
+  where
+    sg1 = fst (finalizeBoth sg)
+    es = edges sg1
+    starts = [v | v <- map (Vtx True) (allGIdx (sg_g sg1)), length (es MMap.! v) == 2]
+    cyclesFrom _ [] = []
+    cyclesFrom seen (v : vs)
+      | v `Set.member` seen = cyclesFrom seen vs
+      | otherwise = let c = walk v in c : cyclesFrom (foldr (Set.insert . fst) seen c) vs
+    -- follow the cycle from v0, leaving each vertex by the edge it was not entered by
+    walk v0 = go v0 (localHead (es MMap.! v0)) []
+      where
+        go x e acc
+          | eOther e == v0 = reverse acc'
+          | otherwise = go (eOther e) (next (eOther e) x e) acc'
+          where
+            acc' = (x, e) : acc
+        next y x e = localHead [e' | e' <- es MMap.! y, not (eOther e' == x && eParent e' == eParent e)]
+
+-- | Delete green edges (given from one of their vertices) from both of their vertices.
+deleteEdges :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> [(Vertex (GIdx (ChromList c1)), Edge (GIdx (ChromList c1)))] -> SampleGraph m c1 c2 (GIdx (ChromList c1))
+deleteEdges sg dels = sg {edges = MMap.fromMap (Map.mapWithKey (\x -> filter (not . deleted x)) (MMap.toMap (edges sg)))}
+  where
+    keys = Set.fromList (concat [[(x, eOther e, eParent e), (eOther e, x, eParent e)] | (x, e) <- dels])
+    deleted x e = (x, eOther e, eParent e) `Set.member` keys
+
 -- Make sure that there is at most one edge incident in each pair of vertices
 -- so that we have a correspondence between the rare genes of G and H.
 -- At this point the graph should have only black edges and even green paths, so
 -- we eliminate green edges to ensure the correspondence.
 finalizeCorrespondence :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> SampleGraph m c1 c2 (GIdx (ChromList c1))
-finalizeCorrespondence sg = sg2
+finalizeCorrespondence = snd . finalizeBoth
+
+-- | The graph after the even paths and after the cycles are fixed by
+-- finalizeCorrespondence.
+finalizeBoth :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> (SampleGraph m c1 c2 (GIdx (ChromList c1)), SampleGraph m c1 c2 (GIdx (ChromList c1)))
+finalizeBoth sg = (sg1, sg2)
   where
     -- the removed genes have no edges
     verticesG = filter (`Set.notMember` removed sg) . map (Vtx True) . allGIdx . sg_g $ sg

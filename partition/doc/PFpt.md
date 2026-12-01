@@ -43,7 +43,7 @@ Puts `v` in the set of removed genes after `cleanEdges v`, which deletes the gre
 - `toBig` prunes a branch when a lower bound on the cost of its partitions is at least the cost of the best one found: `2|A| + exclusiveRuns − n_c`, where n_c is the number of chromosomes of both genomes. Each witness is at least one common block on each side, and `exclusiveRuns` (computed only for unbalanced genomes) counts the exclusive blocks that every partition of the branch has (see below).
 - **Rule 1**: if there is a *rare odd path* (`getRareOddPath`), the algorithm branches on every candidate witness (`candidateWitnesses`) of the vertices on the larger side of the path (`largerSide`, the genome of its ends).
 - **Rule 2**: otherwise, if there is an *abundant odd path* (`getAbundantOddPath`), for each vertex u on the larger side it branches into removing u (`removeVertex`), if fewer than |occ(a, G) − occ(a, H)| genes with the label a of u were removed (`canRemove`), and into adding each candidate witness of u.
-- With no odd path, the graph is a candidate (`selectSG`) and is compared with the best one using `cost`. At this point each label a has exactly |occ(a, G) − occ(a, H)| removed genes, all in the genome where a is abundant.
+- With no odd path, the graph is a candidate (`selectSG`): `bestFinalization` gives its best correspondence and cost, compared with the best one. At this point each label a has exactly |occ(a, G) − occ(a, H)| removed genes, all in the genome where a is abundant.
 
 Each branch adds a witness or a removed gene, so the search ends.
 
@@ -63,9 +63,14 @@ Walks the components of the graph, where each vertex has degree ≤ 2, and retur
 
 True when both witnesses are on the same pair of chromosomes with the same orientation, and the black pair of `bw'` is at the same offset from the black pair of `bw` in G and in H (negated if inverted, modulo the size on circular chromosomes), within the extent of `bw`.
 
-### `finalizeCorrespondence`
+### `bestFinalization` and `finalizeCorrespondence`
 
-At the end, every vertex that is not removed has a black edge or is on an even path or cycle of green edges. This function deletes alternating green edges so that every such vertex has exactly one edge, which gives a one-to-one correspondence between the gene positions in common blocks.
+At the end, every vertex that is not removed has a black edge or is on an even path or cycle of green edges. Green edges are deleted alternately so that every such vertex has exactly one edge, which gives a one-to-one correspondence between the gene positions in common blocks.
+
+- An even path has a single way to do it (its ends force the choice); `finalizePaths` does it for all of them and lists the cycles.
+- A cycle has two (its two perfect matchings), which may give partitions with different costs, or no common partition. `finalizeCorrespondence` picks one with a tie-breaking rule (each cycle is processed from its vertex of G with the largest index), which the thesis does not prove.
+- `bestFinalization`, used at every leaf (`selectSG`), tries all the combinations of the two matchings of the cycles (cycle by cycle if there are more than 10), keeps the one with the smallest cost that is a common partition (`partitionCost`), and the choice of `finalizeCorrespondence` on ties (so the outputs do not change when that choice is already the best). A leaf without any valid choice is discarded. The best final graph is stored with its cost.
+- Cycles are rare: in the tests of `PFptCheck`, the generator of `genMultiPair` almost never produces them, and `genCyclePair` produces a few dozen leaves with cycles.
 
 ### `sampleGraphToPartition`
 
