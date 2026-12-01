@@ -461,3 +461,22 @@ Priority: items marked ⚠️ affect correctness of reported distances or crash 
   `1c2c3c` on the four operations), and the outputs of `rand -k 1` did not change.
   With fixed adjacencies (`-f`) the indels of whole blocks still do not follow the
   quotas, as documented in `scripts/PARTICAO_CYC.md`.
+
+## 13. Found on 2026-12-01 (review of the thesis)
+
+- [X] **Random mappings did not choose the deleted genes at random** (EXP-05 in the
+  review) — the random correspondences shuffled the occurrences of each label in
+  the target, but walked the origin in the order of the input, so when the origin
+  had more copies of a label, the copies left without a pair (and deleted) were
+  always the last ones: in `Permutation` (the `map` option of `dist` for
+  REV/REVTRANS, and `toperm`) and in `decompose_random_map` (the `map` option of
+  `dist dcj` and the `map` decomposition of `dec`). Fixed: `Permutation` chooses at
+  random which occurrences of the origin are in excess, and
+  `decompose_random_map` visits the genes of the origin in random order when
+  `is_random`. With G `2 1 3 1 4 1 5` x H `2 3 4 1 5`, the kept copy of 1 was the
+  first one in 300 of 300 runs of `toperm` before, and is now about one third
+  each. The decompositions in fixed order (`dec rand map -k 1`) did not change.
+- [ ] **`dist_test`: the factor 4.5 algorithm for reversal and transposition fails
+  with "case iv should not be reached"** after a few tests (`reversal_transposition45`;
+  found on 2026-12-01 in every run of the `dist_test` of `d4eedb4`, before the fix
+  above). Not investigated.

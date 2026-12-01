@@ -83,6 +83,23 @@ Permutation::Permutation(const Genome &g, const Genome &h, bool duplicate,
     shuffle(l.second.begin(), l.second.end(), rand_gen);
   }
 
+  /* The genes of g in excess (more occurrences of the label than in h) are
+   * deleted. They are chosen at random among the occurrences of the label in g,
+   * as the occurrences of h are chosen at random for the other genes. */
+  unordered_map<Gene, vector<size_t>> occ_g;
+  for (size_t i = 2; i <= g.size() - 1; i++) {
+    if (!g.check_alpha(i) && labels.find(abs(g[i])) != labels.end()) {
+      occ_g[abs(g[i])].push_back(i);
+    }
+  }
+  vector<bool> in_excess(g.size() + 1, false);
+  for (auto &o : occ_g) {
+    shuffle(o.second.begin(), o.second.end(), rand_gen);
+    for (size_t j = labels[o.first].size(); j < o.second.size(); j++) {
+      in_excess[o.second[j]] = true;
+    }
+  }
+
   /* Add genes mapping replicas */
   assert(g[1] >= 0 && g[g.size()] >= 0 && labels[g[1]].size() == 1 &&
          labels[g[g.size()]].size() == 1);
@@ -90,7 +107,8 @@ Permutation::Permutation(const Genome &g, const Genome &h, bool duplicate,
   for (size_t i = 2; i <= g.size() - 1; i++) {
     int a;
     auto labs = labels.find(abs(g[i]));
-    bool is_alpha = g.check_alpha(i) || labs == labels.end() || labs->second.empty();
+    bool is_alpha = g.check_alpha(i) || labs == labels.end() || in_excess[i] ||
+                    labs->second.empty();
     if (is_alpha) {
       a = val;
       val++;

@@ -744,23 +744,40 @@ void CycleGraph::decompose_1c_2c_3c(bool is_random) {
 void CycleGraph::decompose_random_map(bool is_random) {
   Vtx_id headtailcorresp_v, headtailcorresp_u;
 
-  for (int v = 0; v <= last_origin_vertex; v++) {
+  /* Genes of the origin (a cap, or the two vertices of a gene, given by the
+   * first one), in random order if is_random: each one takes a random free
+   * neighbor, so the genes of the origin left without a correspondent (in
+   * excess, deleted later) are also chosen at random. */
+  vector<Vtx_id> genes;
+  for (Vtx_id v = 0; v <= last_origin_vertex; v++) {
+    if (vertices[v].vtx_type == Cap || vertices[v].red > v) {
+      genes.push_back(v);
+    }
+  }
+  if (is_random) {
+    shuffle(genes.begin(), genes.end(), rand_gen);
+  }
+
+  for (Vtx_id v : genes) {
     /* Skip vertices marked as indels */
     if (vertices[v].is_indel) {
       continue;
     }
     if (use_fix) {
-      /* take the first gray edge whose closure has no conflict */
-      if (vertices[v].fix_gray != NO_EDGE) {
-        continue;
-      }
-      for (Vtx_id u : get_neighbors(v, is_random)) {
-        map<Vtx_id, Vtx_id> fix;
-        if (gray_closure(v, u, fix)) {
-          for (auto &e : fix) {
-            vertices[e.first].fix_gray = e.second;
+      /* take the first gray edge whose closure has no conflict, for each
+       * extremity of the gene */
+      for (Vtx_id x : {v, vertices[v].vtx_type == Cap ? v : vertices[v].red}) {
+        if (vertices[x].fix_gray != NO_EDGE) {
+          continue;
+        }
+        for (Vtx_id u : get_neighbors(x, is_random)) {
+          map<Vtx_id, Vtx_id> fix;
+          if (gray_closure(x, u, fix)) {
+            for (auto &e : fix) {
+              vertices[e.first].fix_gray = e.second;
+            }
+            break;
           }
-          break;
         }
       }
       continue;
@@ -783,7 +800,6 @@ void CycleGraph::decompose_random_map(bool is_random) {
              vertices[headtailcorresp_v].fix_gray == headtailcorresp_u);
       vertices[headtailcorresp_v].fix_gray = headtailcorresp_u;
       vertices[headtailcorresp_u].fix_gray = headtailcorresp_v;
-      v++;
     }
   }
   this->decompose_with_bfs(true);
