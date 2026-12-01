@@ -375,6 +375,7 @@ public:
    * to balance them. Requires a complete decomposition. */
   void fix_flexible_weights();
   int dcj_indel_ir_distance() const;
+  int trivial_cycle_cost(Cycle cy) const;
 
   // Distance algorithms based on the cycle graph
   // 2017-fertin-etal algorithm

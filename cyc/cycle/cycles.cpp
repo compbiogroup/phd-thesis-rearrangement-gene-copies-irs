@@ -2161,6 +2161,56 @@ void CycleGraph::fix_flexible_weights() {
   }
 }
 
+/* Number of indels (1 or 2) that make good (clean and balanced) a bad trivial
+ * cycle, with fixed weights. The cycle has one stretch of each genome (a path
+ * of adjacency and character edges); a stretch is clean if it is a single
+ * adjacency edge. One indel is enough when:
+ *   - both stretches are clean: an indel of intergenic material in G;
+ *   - the stretch of G is clean (weight w) and the one of H is not, with
+ *     w <= x + y, where x and y are the weights of the first and the last
+ *     adjacency edges of the stretch of H: an insertion of the genes of the
+ *     stretch of H, with the regions x and y at its ends (Lemma 22 of the thesis);
+ *   - the stretch of H is clean (weight h) and the one of G is not, with
+ *     h <= x + y, where x and y are the weights of the first and the last
+ *     adjacency edges of the stretch of G: a deletion of the genes of the
+ *     stretch of G, leaving a region of size h (symmetric case).
+ * Otherwise two indels are used (a deletion that leaves a region of size zero
+ * and then an insertion). */
+int CycleGraph::trivial_cycle_cost(Cycle cy) const {
+  // genome (-1 for G, 1 for H) and weight of each black edge, in cycle order
+  vector<pair<int, int>> es;
+  Vtx_id v = cy.start_vtx;
+  do {
+    es.push_back({vertices[v].indel_update,
+                  add_sign_to_ir(vertices[v].weight, vertices[v].indel_update == 1).first});
+    v = vertices[v].black;
+    v = vertices[v].is_indel ? vertices[v].red : vertices[v].fix_gray;
+  } while (v != cy.start_vtx);
+  // rotate so that the stretch of the first edge starts at the beginning
+  size_t n = es.size(), k = 0;
+  while (k < n && es[k].first == es[(k + n - 1) % n].first) {
+    k++;
+  }
+  rotate(es.begin(), es.begin() + (k % n), es.end());
+  // the two stretches (a trivial cycle has one of each genome)
+  vector<int> st_g, st_h;
+  for (auto &e : es) {
+    (e.first == -1 ? st_g : st_h).push_back(e.second);
+  }
+  assert(!st_g.empty() && !st_h.empty());
+  bool clean_g = st_g.size() == 1, clean_h = st_h.size() == 1;
+  if (clean_g && clean_h) {
+    return st_g[0] == st_h[0] ? 0 : 1;
+  }
+  if (clean_g) {
+    return st_g[0] <= st_h.front() + st_h.back() ? 1 : 2;
+  }
+  if (clean_h) {
+    return st_h[0] <= st_g.front() + st_g.back() ? 1 : 2;
+  }
+  return 2;
+}
+
 int CycleGraph::dcj_indel_ir_distance() const {
   CycleGraph cg = *this;
   cg.fix_flexible_weights();
@@ -2171,17 +2221,22 @@ int CycleGraph::dcj_indel_ir_distance() const {
   vector<Vtx_id> vs;
 
   /* A cycle with only indel edges is a circular chromosome whose genes are all
-   * in excess (deleted from G or inserted in H). It costs 2: in G, a DCJ joins
-   * it to another chromosome and a deletion removes its genes (the new
-   * intergenic region may get any size up to the sum of the two around the
-   * deleted genes, so the original size is kept); in H, an insertion puts its
-   * genes in a chromosome of G and a DCJ separates them as a circular
-   * chromosome. These cycles are not changed by the splits below. */
+   * in excess (deleted from G or inserted in H); let k_G and k_H be the numbers
+   * of them in each genome. They cost 2 max(k_G, k_H): a circular chromosome of
+   * G and one of H are paired, and the genes of the one of H are inserted in the
+   * one of G, whose genes are then deleted (2 operations per pair); each one
+   * left costs 2, a DCJ that joins it to another chromosome and a deletion of
+   * its genes (in G), or an insertion of its genes and a DCJ that separates
+   * them (in H). With the lower bound c_max - c_b + max(k_G, k_H) (each
+   * operation decreases it by at most one), this keeps the factor 2. These
+   * cycles are not changed by the splits below. */
+  int k_g = 0, k_h = 0;
   for (auto cy : cg.cycles) {
     if (cg.is_only_indel(cy)) {
-      dist += 2;
+      (cy.start_vtx <= cg.last_origin_vertex ? k_g : k_h)++;
     }
   }
+  dist += 2 * max(k_g, k_h);
 
   do {
     ok = true;
@@ -2208,16 +2263,7 @@ int CycleGraph::dcj_indel_ir_distance() const {
           break;
         } else if (balanced.find(cy.start_vtx) == balanced.end() &&
                    (!ir_intersect(cy.weight, ZERO_IR) || cy.pot != 0)) {
-          bool has_ins =
-              cy.weight.first > 0 || cy.pot > 1 ||
-              (cy.pot == 1 && cg.cycle_run(cy.start_vtx).genome == 'G');
-          bool has_del =
-              cy.weight.second < 0 || cy.pot > 1 ||
-              (cy.pot == 1 && cg.cycle_run(cy.start_vtx).genome == 'H');
-          dist += 1;
-          if (has_ins && has_del) {
-            dist += 1;
-          }
+          dist += cg.trivial_cycle_cost(cy);
           ok = false;
           balanced.insert(cy.start_vtx);
           break;

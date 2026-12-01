@@ -480,3 +480,26 @@ Priority: items marked ⚠️ affect correctness of reported distances or crash 
   with "case iv should not be reached"** after a few tests (`reversal_transposition45`;
   found on 2026-12-01 in every run of the `dist_test` of `d4eedb4`, before the fix
   above). Not investigated.
+
+## 14. DCJ distance aligned with the rewritten Algorithm 8 (2026-12-01)
+
+- [X] **Cost of the bad trivial cycles** (DCJ-02b in the review) — the number of
+  indels of a bad trivial cycle was decided with the weights counted by
+  `cycle_weight`, which leaves out the last adjacency edge of a stretch with
+  exclusive genes, so it used 2 indels in cases where one is enough. Now
+  `trivial_cycle_cost` uses the conditions of Lemma 22 of the thesis (one indel
+  if the stretch of G is clean and the one of H is clean and unbalanced, or not
+  clean with w <= x + y, x and y the first and last adjacency edges of the stretch
+  of H) and the symmetric one (the stretch of H clean with weight h <= x + y, x
+  and y of the stretch of G: a deletion leaving a region of size h).
+- [X] **Circular chromosomes with only exclusive genes** now cost 2 max(k_G, k_H)
+  instead of 2 (k_G + k_H): a circular chromosome of G and one of H are solved
+  together by inserting the genes of the second in the first and deleting the
+  genes of the first. With the lower bound c_max - c_b + max(k_G, k_H), the factor
+  2 holds also with these chromosomes.
+- Verification: a check of dist <= 2(c_max - c_b) + 2 max(k_G, k_H) at every call
+  found no violation in 216000 calls on small instances (27962 with exclusive
+  circular chromosomes) and no assertion failed. With the same decompositions,
+  no distance increased: 1804 of 4320 small instances decreased, and in the SDCJ
+  files of the thesis the 360 instances with I = 0 did not change and 352 of the
+  360 with I = 50 decreased (sum -2.3%).
