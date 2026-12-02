@@ -42,7 +42,7 @@ import Data.MultiMap qualified as MMap
 import Data.Ord (comparing)
 import Data.Set qualified as Set
 import GHC.Conc (threadDelay)
-import Genomes (CIdx, Gene, ChromList, Chromosome (isCircular, nextIdx, prevIdx), GIdx, GenIdx (idxToInt), GeneMap, Genome (alphabet, getGene, size, subGenome), Matcher (isDirectMatch, isMatch, isReverseMatch), MultiChromosome (getChromosome, getChromosomes, numChromosomes), adjacencies, allGIdx, geneMapLookup, occurrence, positionMap, singletonOnBoth)
+import Genomes (CIdx, Gene, ChromList, Chromosome (isCircular, nextIdx, prevIdx), GIdx, GenIdx (idxToInt), GeneMap, Genome (alphabet, getGene, size, subGenome), Matcher (isDirectMatch, isReverseMatch), MultiChromosome (getChromosome, getChromosomes, numChromosomes), adjacencies, allGIdx, geneMapLookup, occurrence, positionMap, singletonOnBoth)
 import LocalBase
 import PGreedy (greedyPartition)
 import PSOAR (soarPartition)
@@ -262,9 +262,11 @@ exclusiveRuns sg@SG {..} = runsOf True sg_g + runsOf False sg_h
 -- correspondences of a sample graph without odd paths, and that cost. The even
 -- paths have a single correspondence, but a cycle of green edges has two (its two
 -- perfect matchings), which may give partitions with different costs, or not even a
--- common partition. All the combinations of the cycles are tried (cycle by cycle if
--- there are more than maxCycles), and the one of finalizeCorrespondence is kept on
--- ties. Nothing if no correspondence gives a common partition.
+-- common partition. The choice of the numbering rule of the thesis
+-- (ruleChoice) is always a candidate, and it is kept on ties; the other
+-- combinations of the cycles are also tried (cycle by cycle, starting from the rule,
+-- if there are more than maxCycles). Nothing if no correspondence gives a common
+-- partition.
 bestFinalization :: (FptCtx c1 c2, Matcher m c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> Maybe (Int, SampleGraph m c1 c2 (GIdx (ChromList c1)))
 bestFinalization sg = case [(c, f) | f <- candidates, Just c <- [partitionCost f]] of
   [] -> Nothing
@@ -272,13 +274,12 @@ bestFinalization sg = case [(c, f) | f <- candidates, Just c <- [partitionCost f
   where
     (sg1, cycs) = finalizePaths sg
     maxCycles = 10
-    -- the edges deleted by each choice of a cycle (the two perfect matchings)
-    choices c = [[e | (i, e) <- zip [0 :: Int ..] c, odd i], [e | (i, e) <- zip [0 :: Int ..] c, even i]]
+    rule = map (ruleChoice sg1) cycs
     candidates
       | null cycs = [sg1]
-      | length cycs <= maxCycles = finalizeCorrespondence sg : map withChoices (mapM (const [0, 1]) cycs)
-      | otherwise = [finalizeCorrespondence sg, withChoices (foldl improve (map (const 0) cycs) [0 .. length cycs - 1])]
-    withChoices ks = deleteEdges sg1 (concat [choices c !! k | (c, k) <- zip cycs ks])
+      | length cycs <= maxCycles = withChoices rule : map withChoices (mapM (const [0, 1]) cycs)
+      | otherwise = [withChoices rule, withChoices (foldl improve rule [0 .. length cycs - 1])]
+    withChoices ks = deleteEdges sg1 (concat [cycleChoices c !! k | (c, k) <- zip cycs ks])
     -- the choice of cycle i that gives the smallest cost, with the others fixed
     improve ks i =
       let options = [take i ks ++ [k] ++ drop (i + 1) ks | k <- [0, 1]]
@@ -306,49 +307,53 @@ sampleGraphToPartition sg = mkCommonPartition2 (sg_matcher sg) (sg_g sg) bg (sg_
 partitionBreaks :: (FptCtx c1 c2, Matcher m c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> (Set.Set (GIdx (ChromList c1)), Set.Set (GIdx (ChromList c2)))
 partitionBreaks (SG {..}) = (bg, bh)
   where
-    bg = breaksOf True sg_g
-    bh = breaksOf False sg_h
-    -- an adjacency (i, i') is a breakpoint if its genes come from different witnesses,
-    -- or if it closes a circular chromosome covered by a single witness (i' is the first
-    -- gene of the witness), unless that witness also covers the closing adjacency. The
-    -- removed genes form the exclusive blocks: an adjacency with one removed gene is a
-    -- breakpoint, and one with two removed genes is not.
-    breaksOf inG q =
+    -- As in the thesis, the breakpoints are the adjacencies that are not good for the
+    -- correspondence given by the black and the green edges: an adjacency of G is good
+    -- if it is preserved or if its two genes are removed, and an adjacency of H is
+    -- good if it is the image of a preserved adjacency or if its two genes are
+    -- removed. So a common block may have genes of different witnesses, and a
+    -- circular chromosome is not cut only if its closing adjacency is also preserved.
+    bg = Set.fromList [(c, i) | (c, i, i') <- adjsOf sg_g, not (goodG c i i')]
+    bh = Set.fromList [(c, j) | (c, j, j') <- adjsOf sg_h, not (goodH c j j')]
+    adjsOf q = [(c, i, i') | (c, chr) <- zip [1 ..] (getChromosomes q), (i, i') <- adjacencies chr]
+    isRemoved inG idx = Vtx inG idx `Set.member` removed
+    goodG c i i'
+      | isRemoved True (c, i) || isRemoved True (c, i') = isRemoved True (c, i) && isRemoved True (c, i')
+      | otherwise = preserved c i i'
+    goodH c j j'
+      | isRemoved False (c, j) || isRemoved False (c, j') = isRemoved False (c, j) && isRemoved False (c, j')
+      | otherwise = (c, j) `Set.member` imagesH
+    -- gene of H paired with a gene of G and the orientation of the pair
+    partner idx = case edges MMap.! Vtx True idx of
+      [e] -> (vIdx (eOther e), w_inverted (eParent e))
+      _ -> error patternError
+    -- an adjacency (s, s') of G is preserved if the genes paired with s and s' are
+    -- consecutive in H (in the direction given by the orientation), the two pairs have
+    -- the same orientation, and the two matches are parallel (the substrings with the
+    -- two genes are compatible)
+    preserved c i i' =
+      let ((ch, j), inv) = partner (c, i)
+          ((ch', j'), inv') = partner (c, i')
+          chrG = getChromosome c sg_g
+          chrH = getChromosome ch sg_h
+       in ch == ch' && inv == inv' && if i == i'
+            -- the closing adjacency of a circular chromosome with one gene
+            then j == j' && isCircular chrH && size chrH == 1 && (if inv then isReverseMatch else isDirectMatch) sg_matcher chrG chrH
+            else
+              if inv
+                then prevIdx chrH j == Just j' && isReverseMatch sg_matcher (subGenome i i' chrG) (subGenome j' j chrH)
+                else nextIdx chrH j == Just j' && isDirectMatch sg_matcher (subGenome i i' chrG) (subGenome j j' chrH)
+    -- adjacencies of H (given by their first gene) that are images of preserved
+    -- adjacencies of G
+    imagesH =
       Set.fromList
-        [ (chri, i)
-          | (chri, chr) <- zip [1 ..] (getChromosomes q),
-            (i, i') <- adjacencies chr,
-            isBreak inG (chri, i) (chri, i')
+        [ (ch, if inv then j' else j)
+          | (c, i, i') <- adjsOf sg_g,
+            not (isRemoved True (c, i) || isRemoved True (c, i')),
+            preserved c i i',
+            let ((ch, j), inv) = partner (c, i)
+                ((_, j'), _) = partner (c, i')
         ]
-    isBreak inG idx idx'
-      | isRemoved idx || isRemoved idx' = isRemoved idx /= isRemoved idx'
-      | otherwise = p /= parentOf inG idx' || idx' == startOf inG p && not (closesCircle p)
-      where
-        p = parentOf inG idx
-        isRemoved = (`Set.member` removed) . Vtx inG
-    parentOf inG idx = eParent . localHead . (\l -> if null l then error patternError else l) $ edges MMap.! Vtx inG idx
-
-    -- first gene of the witness (in the order of the chromosome)
-    startOf inG bw
-      | inG = fst (w_left_pair bw)
-      | otherwise = snd (if w_inverted bw then w_right_pair bw else w_left_pair bw)
-
-    -- the witness covers two whole circular chromosomes that match (closing
-    -- adjacency included); the whole chromosomes are compared, as in Partition,
-    -- since for 1 gene subGenome gr gl does not include the closing IR
-    closesCircle bw =
-      isCircular chrG
-        && isCircular chrH
-        && size chrG == size chrH
-        && nextIdx chrG gr == Just gl
-        && (if w_inverted bw then nextIdx chrH hl == Just hr else nextIdx chrH hr == Just hl)
-        && isMatch sg_matcher chrG chrH
-      where
-        -- hl and hr are the genes of H paired with the left (gl) and right (gr) ends in G
-        ((cg, gl), (ch, hl)) = w_left_pair bw
-        ((_, gr), (_, hr)) = w_right_pair bw
-        chrG = getChromosome cg sg_g
-        chrH = getChromosome ch sg_h
 
 -- return vertices from a rare odd path if such path exists
 getRareOddPath :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> Maybe [Vertex (GIdx (ChromList c1))]
@@ -672,12 +677,12 @@ cleanEdges v sg@(SG {..}) = sg {edges = edges'}
                 aux_edges' = MMap.fromMap . Map.insert u e_list' . MMap.toMap $ aux_edges
 
 -- | The sample graph after the correspondence of the even paths is fixed (as in
--- finalizeCorrespondence), and its cycles of green edges, each one as the list of its
+-- finalizeEvenPaths), and its cycles of green edges, each one as the list of its
 -- edges in order (with the vertex where each edge is seen from).
 finalizePaths :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> (SampleGraph m c1 c2 (GIdx (ChromList c1)), [[(Vertex (GIdx (ChromList c1)), Edge (GIdx (ChromList c1)))]])
 finalizePaths sg = (sg1, cyclesFrom Set.empty starts)
   where
-    sg1 = fst (finalizeBoth sg)
+    sg1 = finalizeEvenPaths sg
     es = edges sg1
     starts = [v | v <- map (Vtx True) (allGIdx (sg_g sg1)), length (es MMap.! v) == 2]
     cyclesFrom _ [] = []
@@ -701,36 +706,55 @@ deleteEdges sg dels = sg {edges = MMap.fromMap (Map.mapWithKey (\x -> filter (no
     keys = Set.fromList (concat [[(x, eOther e, eParent e), (eOther e, x, eParent e)] | (x, e) <- dels])
     deleted x e = (x, eOther e, eParent e) `Set.member` keys
 
--- Make sure that there is at most one edge incident in each pair of vertices
--- so that we have a correspondence between the rare genes of G and H.
--- At this point the graph should have only black edges and even green paths, so
--- we eliminate green edges to ensure the correspondence.
-finalizeCorrespondence :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> SampleGraph m c1 c2 (GIdx (ChromList c1))
-finalizeCorrespondence = snd . finalizeBoth
+-- | The edges deleted by each choice of a cycle of green edges (its two perfect
+-- matchings): choice 0 keeps the edges in even positions of the list (starting
+-- with the first one), choice 1 the ones in odd positions.
+cycleChoices :: [a] -> [[a]]
+cycleChoices c = [[e | (i, e) <- zip [0 :: Int ..] c, odd i], [e | (i, e) <- zip [0 :: Int ..] c, even i]]
 
--- | The graph after the even paths and after the cycles are fixed by
--- finalizeCorrespondence.
-finalizeBoth :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> (SampleGraph m c1 c2 (GIdx (ChromList c1)), SampleGraph m c1 c2 (GIdx (ChromList c1)))
-finalizeBoth sg = (sg1, sg2)
+-- | Choice of a cycle of green edges given by the numbering rule of the thesis: the
+-- first (valid) edge is the one incident to the vertex v of G that is leftmost in the
+-- cycle and whose parent has its gene of G to the left of v. The vertices of G are
+-- ordered by chromosome and then by position; in a circular chromosome, the
+-- positions are numbered from a fixed gene beta of a black edge (the one with the
+-- smallest index). The parent is to the left of v when v is on the right side of
+-- the black pair of the parent in its window (a green edge never has a gene of a
+-- black edge between v and its parent, so this agrees with the numbering, and when
+-- the parent is beta it is the direction of increasing positions).
+ruleChoice :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> [(Vertex (GIdx (ChromList c1)), Edge (GIdx (ChromList c1)))] -> Int
+ruleChoice sg c = case [i | (i, xe) <- zip [0 :: Int ..] c, sameEdge xe firstEdge] of
+  i : _ -> if even i then 0 else 1
+  [] -> error logicError
+  where
+    v = minimumBy (comparing posKey) [x | (x, _) <- c, vInG x]
+    es_v = edges sg MMap.! v
+    firstEdge = (v, localHead ([e | e <- es_v, parentLeft e] ++ es_v))
+    sameEdge (x, e) (y, f) =
+      eParent e == eParent f && (x == y && eOther e == eOther f || x == eOther f && eOther e == y)
+    posKey u =
+      let (ci, i) = vIdx u
+          chr = getChromosome ci (sg_g sg)
+       in (ci, if isCircular chr then (idxToInt i - beta ci chr) `mod` size chr else idxToInt i)
+    beta ci chr = case [idxToInt j | j <- allGIdx chr, any eBlack (edges sg MMap.! Vtx True (ci, j))] of
+      [] -> 1
+      js -> minimum js
+    parentLeft e =
+      let bw = eParent e
+          ((cg, ig), _) = w_black_pair bw
+          ((_, ir), _) = w_right_pair bw
+          chr = getChromosome cg (sg_g sg)
+          d = fwdOffset chr ig (snd (vIdx v))
+       in 1 <= d && d <= fwdOffset chr ig ir
+
+-- | Make sure that there is at most one edge incident in each vertex of an even path
+-- of green edges, so that we have a correspondence between their genes (the cycles
+-- of green edges are left for bestFinalization).
+finalizeEvenPaths :: (FptCtx c1 c2) => SampleGraph m c1 c2 (GIdx (ChromList c1)) -> SampleGraph m c1 c2 (GIdx (ChromList c1))
+finalizeEvenPaths sg = sg1
   where
     -- the removed genes have no edges
     verticesG = filter (`Set.notMember` removed sg) . map (Vtx True) . allGIdx . sg_g $ sg
-    (seen1, sg1) = foldr changePaths (Set.empty, sg) verticesG
-    sg2 = snd $ foldr changeCycle (seen1, sg1) verticesG
-
-    changeCycle v (seen, sg_aux) =
-      if v `Set.member` seen
-        then (seen, sg_aux)
-        else case edges sg_aux MMap.! v of
-          [e1, e2] ->
-            let e =
-                  if (eOther e1 `Set.member` seen)
-                    || (fst (w_black_pair . eParent $ e2) < fst (eVpair e2))
-                      && (eOther e2 `Set.notMember` seen)
-                    then e2
-                    else e1
-             in changePathsEven (eOther e) (seen, sg_aux)
-          _ -> error patternError
+    (_, sg1) = foldr changePaths (Set.empty, sg) verticesG
 
     changePaths v (seen, sg_aux) =
       if v `Set.member` seen

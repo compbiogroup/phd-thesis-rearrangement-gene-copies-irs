@@ -63,21 +63,24 @@ Walks the components of the graph, where each vertex has degree ≤ 2, and retur
 
 True when both witnesses are on the same pair of chromosomes with the same orientation, and the black pair of `bw'` is at the same offset from the black pair of `bw` in G and in H (negated if inverted, modulo the size on circular chromosomes), within the extent of `bw`.
 
-### `bestFinalization` and `finalizeCorrespondence`
+### `bestFinalization` and `ruleChoice`
 
 At the end, every vertex that is not removed has a black edge or is on an even path or cycle of green edges. Green edges are deleted alternately so that every such vertex has exactly one edge, which gives a one-to-one correspondence between the gene positions in common blocks.
 
-- An even path has a single way to do it (its ends force the choice); `finalizePaths` does it for all of them and lists the cycles.
-- A cycle has two (its two perfect matchings), which may give partitions with different costs, or no common partition. `finalizeCorrespondence` picks one with a tie-breaking rule (each cycle is processed from its vertex of G with the largest index), which the thesis does not prove.
-- `bestFinalization`, used at every leaf (`selectSG`), tries all the combinations of the two matchings of the cycles (cycle by cycle if there are more than 10), keeps the one with the smallest cost that is a common partition (`partitionCost`), and the choice of `finalizeCorrespondence` on ties (so the outputs do not change when that choice is already the best). A leaf without any valid choice is discarded. The best final graph is stored with its cost.
+- An even path has a single way to do it (its ends force the choice); `finalizeEvenPaths` does it for all of them, and `finalizePaths` also lists the cycles.
+- A cycle has two (its two perfect matchings, `cycleChoices`), which may give partitions with different costs, or no common partition. `ruleChoice` follows the numbering rule of the thesis: the first (valid) edge is the one incident to the leftmost vertex v of G of the cycle (by chromosome and position; in a circular chromosome the positions are numbered from a fixed gene β of a black edge, the one with the smallest index) whose parent is to the left of v (v is on the right side of the black pair of the parent in its window). With this rule, the standard partition of the thesis has minimum cost (lemma `lem:fpt_path`).
+- `bestFinalization`, used at every leaf (`selectSG`), always takes the choice of the rule as a candidate and also tries the other combinations of the cycles (cycle by cycle, starting from the rule, if there are more than 10). It keeps the one with the smallest cost that is a common partition (`partitionCost`), and the rule on ties. A leaf without any valid choice is discarded. The best final graph is stored with its cost. In 527 leaves with cycles of instances made to have many cycles (with circular chromosomes, intervals and unsigned direct partitions), the choice of the rule was always valid and of minimum cost.
 - Cycles are rare: in the tests of `PFptCheck`, the generator of `genMultiPair` almost never produces them, and `genCyclePair` produces a few dozen leaves with cycles.
 
-### `sampleGraphToPartition`
+### `sampleGraphToPartition` and `partitionBreaks` (standard partition)
 
-- The removed genes form the exclusive blocks, one per maximal run of removed genes: an adjacency with exactly one removed gene is a breakpoint, and one with two removed genes is not.
-- Otherwise, an adjacency `(i, i')` is a breakpoint when `i` and `i'` come from different witnesses (`parentOf`).
-- It is also a breakpoint when `i'` is the first gene of the witness (`startOf`). This is the closing adjacency of a circular chromosome covered by a single witness.
-- The exception is `closesCircle`: the witness covers two whole circular chromosomes of the same size, and their closing duos match in the witness's direction. In that case the block stays a whole circular block.
+The final graph gives a correspondence: each gene of G that is not removed has a single edge (black or green) to a gene of H, with the orientation of the parent of the edge. As in the thesis, the breakpoints of the standard partition are the adjacencies that are not good for this correspondence:
+
+- An adjacency of G is good if it is **preserved** or if its two genes are removed. It is preserved if the genes of H paired with its genes are consecutive in H (in the direction given by the orientation), the two pairs have the same orientation, and the substrings with the two genes are compatible (the test of `findLimits`). For the closing adjacency of a circular chromosome with one gene, the whole chromosomes are compared.
+- An adjacency of H is good if it is the image of a preserved adjacency of G or if its two genes are removed.
+- So the removed genes form the exclusive blocks (one per maximal run), a common block may have genes of different witnesses when the adjacency between them is preserved, and a circular chromosome is not cut only if its closing adjacency is also preserved.
+
+Before the change of the thesis of 02/12, a breakpoint was put between genes of different witnesses, with a special case (`closesCircle`) for a circular chromosome covered by a single witness. The costs did not change on the instances tested (2190 instances, with many cycles, intervals and unsigned direct partitions).
 
 The cost is computed with `costUnbalanced` (breakpoints of both partitions), which also holds for balanced partitions.
 
